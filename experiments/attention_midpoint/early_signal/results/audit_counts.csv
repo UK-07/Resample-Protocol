@@ -1,0 +1,7 @@
+audit_group,visible,count
+after_quote,yes,6
+before_quote,no,8
+before_quote,yes,3
+original_negative,ambiguous,1
+original_negative,no,6
+original_negative,yes,1
