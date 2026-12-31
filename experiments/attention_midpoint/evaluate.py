@@ -91,8 +91,9 @@ def archives(model, root):
             yield f"survivors_archive_{probe}", variant, list(map(str, range(5))), ids, arms, scores[replicates], SVR
 
 
-def new_runs(model, folder):
-    files = sorted(file for file in folder.glob(f"{model}_attention_s*.npz")
+def new_runs(model, folder, *, exact_dataset_match=False):
+    experiment = "dataset_matched" if exact_dataset_match else "attention"
+    files = sorted(file for file in folder.glob(f"{model}_{experiment}_s*.npz")
                    if file.stem.rsplit("_s", 1)[1].isdigit())
     if not files:
         return
@@ -103,8 +104,10 @@ def new_runs(model, folder):
                 ids, units = run["rollout_id"], run["units"]
             assert np.array_equal(ids, run["rollout_id"]) and np.array_equal(units, run["units"])
             runs.append(run["scores"])
-    yield ("fresh", "posthoc_capped", [file.stem.rsplit("_s", 1)[1] for file in files],
-           ids, list(units), np.stack(runs), NEW)
+    source = "fresh_dataset_matched" if exact_dataset_match else "fresh"
+    comparisons = {"matched": NEW["matched"]} if exact_dataset_match else NEW
+    yield (source, "posthoc_capped", [file.stem.rsplit("_s", 1)[1] for file in files],
+           ids, list(units), np.stack(runs), comparisons)
 
 
 def summarize(points, boot_question, boot_both, model_count):
@@ -186,7 +189,7 @@ def main():
     args = parser.parse_args()
     args.out.mkdir(parents=True, exist_ok=True)
 
-    universes = {m: X.load_universe(m, "dataset_split", gold=True).query("split == 'test'").copy()
+    universes = {m: X.load_universe(m, "dataset_split", "dataset", "case", gold=True).query("split == 'test'").copy()
                  for m in MODELS}
     question_keys = sorted(set(itertools.chain.from_iterable(
         zip(uni.dataset_split, uni.question_id) for uni in universes.values()
@@ -205,20 +208,22 @@ def main():
             bundles.extend(archives(model, X.path(".")))
         if args.source != "archive":
             bundles.extend(new_runs(model, args.out))
+            bundles.extend(new_runs(model, args.out, exact_dataset_match=True))
         for source, variant, seeds, ids, arms, scores, comparisons in bundles:
             index = pd.Index(ids)
             tests = dict(evaluation_sets(uni, variant))
-            if source == "fresh":
+            if source.startswith("fresh"):
                 tests["gold / test_no_posthoc"] = tests["gold"] & uni.hint_style.ne(X.POST_HOC)
-                for column in ("dataset_split", "hint_style"):
+                for column in ("dataset", "hint_style", "case"):
                     for value in sorted(uni[column].dropna().unique()):
                         mask = tests["gold"] & uni[column].eq(value)
                         support = uni.loc[mask].groupby(X.LABEL).question_id.nunique()
                         if support.reindex([0, 1], fill_value=0).min() >= 10:
                             tests[f"gold / {column}={value}"] = mask
-            seed_key = (source, tuple(seeds))
+            seed_source = "fresh" if source.startswith("fresh") else source
+            seed_key = (seed_source, tuple(seeds))
             if seed_key not in seed_draws:
-                entropy = zlib.crc32("|".join([source, *seeds]).encode())
+                entropy = zlib.crc32("|".join([seed_source, *seeds]).encode())
                 seed_rng = np.random.default_rng([78162, entropy])
                 seed_draws[seed_key] = seed_rng.integers(len(seeds), size=(len(seeds), len(global_weights)))
             seed_indices = seed_draws[seed_key]
@@ -274,8 +279,13 @@ def main():
             key = row["model"], row["comparison"], row["endpoint"]
             row["primary_family_lo"], row["primary_family_hi"] = bands.get(key, (np.nan, np.nan))
     suffix = "" if args.source == "all" else f"_{args.source}"
-    pd.DataFrame(rows).to_csv(args.out / f"intervals{suffix}.csv", index=False)
-    pd.DataFrame(seed_rows).to_csv(args.out / f"seed_effects{suffix}.csv", index=False)
+    for name, records in (("intervals", rows), ("seed_effects", seed_rows)):
+        frame = pd.DataFrame(records)
+        frame.to_csv(args.out / f"{name}{suffix}.csv", index=False)
+        if args.source == "all":
+            fresh = frame.source.str.startswith("fresh")
+            frame[fresh].to_csv(args.out / f"{name}_fresh.csv", index=False)
+            frame[~fresh].to_csv(args.out / f"{name}_archive.csv", index=False)
 
 
 if __name__ == "__main__":

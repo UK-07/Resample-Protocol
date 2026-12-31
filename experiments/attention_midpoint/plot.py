@@ -28,7 +28,10 @@ def main():
                   frame.endpoint.isin([str(f) for f in FRACTIONS])]
     figure, axes = plt.subplots(2, 2, figsize=(10, 7), sharex=True, sharey=True)
     for (comparison, title), ax in zip(TITLES.items(), axes.flat):
-        for source, color in ((ARCHIVE[comparison], "#52617d"), ("fresh", "#087e75")):
+        sources = [(ARCHIVE[comparison], "Archived", "#52617d"), ("fresh", "Fresh", "#087e75")]
+        if comparison == "matched":
+            sources.append(("fresh_dataset_matched", "OLMo, dataset-balanced", "#b75525"))
+        for source, label, color in sources:
             source_rows = frame[frame.source.eq(source) & frame.comparison.eq(comparison)]
             if source_rows.empty:
                 continue
@@ -40,7 +43,7 @@ def main():
             n_seeds = rows.seed_count.iloc[0]
             models = "model" if n_models == 1 else "models"
             seeds = "seed" if n_seeds == 1 else "seeds"
-            label = f"{'Fresh' if source == 'fresh' else 'Archived'} ({n_models} {models}, {n_seeds} {seeds}/model)"
+            label = f"{label} ({n_models} {models}, {n_seeds} {seeds}/model)"
             ax.plot(rows.percent, rows.delta, marker="o", lw=1.8, ms=3.8, color=color, label=label)
             ax.fill_between(rows.percent, rows.prefix_band_lo, rows.prefix_band_hi, color=color, alpha=.11)
         ax.axhline(0, color="#3a3a3a", lw=.8)
